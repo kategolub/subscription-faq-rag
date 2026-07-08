@@ -10,6 +10,8 @@ INDEX_NAME = "subscription-faqs"
 EMBEDDING_MODEL = "llama-text-embed-v2"
 GENERATION_MODEL = "llama-3.3-70b-versatile"
 TOP_K = 4
+SIMILARITY_THRESHOLD = 0.35  # based on testing: relevant questions ~0.45-0.65, irrelevant <0.05
+
 
 SYSTEM_PROMPT = """You are a support assistant answering questions about Stripe subscriptions, \
 based only on the provided context from Stripe's FAQ pages.
@@ -17,8 +19,9 @@ based only on the provided context from Stripe's FAQ pages.
 Rules:
 - Only answer using information found in the provided context.
 - If the context doesn't contain the answer, say "I don't have information on that in the current knowledge base" — do not guess or make anything up.
-- When you answer, be concise and direct.
-- After your answer, list the source URL(s) you used.
+- Be concise and direct.
+- Do not include URLs or source citations in your answer — sources will be listed separately.
+- If the retrieved context only addresses a narrow or specific scenario rather than the general question asked, say so explicitly (e.g., "I don't have a general refund policy in my knowledge base, but I do have information about refunds in one specific case: ...") instead of presenting the narrow case as if it were the complete answer.
 """
 
 
@@ -83,15 +86,35 @@ def ask(question: str):
     print("Retrieving relevant chunks...")
     chunks = retrieve_chunks(index, query_vector, TOP_K)
 
-    print(f"Retrieved {len(chunks)} chunks:")
+    top_score = chunks[0]["score"] if chunks else 0
+    print(f"Retrieved {len(chunks)} chunks (top score={top_score:.3f}):")
     for m in chunks:
         print(f"  - {m['metadata']['title']} (score={m['score']:.3f})")
+
+    if top_score < SIMILARITY_THRESHOLD:
+        print("\n" + "=" * 60)
+        print("I don't have information on that in the current knowledge base.")
+        print("(No sufficiently relevant content found — skipped LLM generation.)")
+        print("=" * 60)
+        return
 
     print("\nGenerating answer...\n")
     answer = generate_answer(groq_client, question, chunks)
 
+    # Build sources ourselves from metadata, not from the LLM's output
+    seen_urls = set()
+    sources = []
+    for m in chunks:
+        url = m["metadata"]["url"]
+        if url not in seen_urls:
+            seen_urls.add(url)
+            sources.append(f"{m['metadata']['title']}: {url}")
+
     print("=" * 60)
     print(answer)
+    print("\nSources:")
+    for s in sources:
+        print(f"  - {s}")
     print("=" * 60)
 
 
@@ -110,4 +133,3 @@ def main():
 if __name__ == "__main__":
     main()
 
-    
