@@ -7,6 +7,7 @@ from query import (
     embed_query,
     retrieve_chunks,
     generate_answer,
+    build_ensemble_retriever,
     INDEX_NAME,
     TOP_K,
     SIMILARITY_THRESHOLD,
@@ -91,16 +92,23 @@ TEST_CASES = [
 
 def run_case(pc: Pinecone, groq_client: Groq, case: dict) -> dict:
     question = case["question"]
-    query_vector = embed_query(pc, question)
     index = pc.Index(INDEX_NAME)
-    chunks = retrieve_chunks(index, query_vector, TOP_K)
 
-    top_score = chunks[0]["score"] if chunks else 0
-    top_url = chunks[0]["metadata"]["url"] if chunks else ""
+    # Refusal gate stays dense-only (unchanged threshold/behavior from before hybrid search).
+    query_vector = embed_query(pc, question)
+    dense_matches = retrieve_chunks(index, query_vector, TOP_K)
+    top_score = dense_matches[0]["score"] if dense_matches else 0
+    top_url = dense_matches[0]["metadata"]["url"] if dense_matches else ""
 
     refused = top_score < SIMILARITY_THRESHOLD
     answer = None
     if not refused:
+        # Retrieval-accuracy check reflects what's actually used for generation: the
+        # fused dense+BM25 (RRF) result, not the dense-only pre-check above.
+        ensemble_retriever = build_ensemble_retriever(pc, index)
+        chunks = ensemble_retriever.invoke(question)[:TOP_K]
+        top_url = chunks[0].metadata["url"] if chunks else top_url
+
         answer = generate_answer(groq_client, question, chunks)
 
         refusal_phrases = [

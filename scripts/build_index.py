@@ -1,28 +1,13 @@
-import json
 import os
-from pathlib import Path
 from dotenv import load_dotenv
 from pinecone import Pinecone, ServerlessSpec
 
+from chunking import load_chunks
+
 load_dotenv()
 
-INPUT_FILE = Path("raw_docs/subscription_faqs.json")
 INDEX_NAME = "subscription-faqs"
-CHUNK_SIZE = 1000
-CHUNK_OVERLAP = 100
 EMBEDDING_MODEL = "llama-text-embed-v2"  # free on Pinecone's Starter tier
-
-
-def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
-    if len(text) <= chunk_size:
-        return [text]
-    chunks = []
-    start = 0
-    while start < len(text):
-        end = start + chunk_size
-        chunks.append(text[start:end])
-        start = end - overlap
-    return chunks
 
 
 def embed_texts(pc: Pinecone, texts: list[str], input_type: str) -> list[list[float]]:
@@ -42,23 +27,7 @@ def embed_texts(pc: Pinecone, texts: list[str], input_type: str) -> list[list[fl
 
 
 def main():
-    docs = json.loads(INPUT_FILE.read_text())
-    print(f"{len(docs)} source documents loaded")
-
-    ids, texts, metadatas = [], [], []
-    for doc in docs:
-        chunks = chunk_text(doc["text"], CHUNK_SIZE, CHUNK_OVERLAP)
-        for i, chunk in enumerate(chunks):
-            chunk_id = f"{doc['url'].split('/')[-1]}-chunk{i}"
-            ids.append(chunk_id)
-            texts.append(chunk)
-            metadatas.append({
-                "url": doc["url"],
-                "title": doc["title"],
-                "chunk_index": i,
-                "text": chunk,
-            })
-
+    ids, texts, metadatas = load_chunks()
     print(f"{len(ids)} chunks created")
 
     pc = Pinecone(api_key=os.environ["PINECONE_API_KEY"])
